@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; img-src 'self' https://*.supabase.co data: blob:; connect-src https://*.supabase.co; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<title>Raun Admin</title>
+<style>
+:root{--bg:#f4f8f8;--card:#fff;--ink:#0b2b33;--mut:#5b7480;--line:#d9e5e8;--brand:#0a8f9e;--ok:#12805c;--bad:#c0392b}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;gap:12px;align-items:center;padding:12px 20px;background:var(--ink);color:#fff}
+header b{font-size:16px}header .sp{flex:1}
+nav{display:flex;gap:4px;padding:8px 20px;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
+nav button{border:0;background:none;padding:8px 14px;border-radius:8px;cursor:pointer;color:var(--mut);font:inherit}
+nav button.on{background:var(--brand);color:#fff}
+main{padding:20px;max-width:1100px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button.b,input,select,textarea{font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:#fff}
+button.b{background:var(--brand);color:#fff;border:0;cursor:pointer}button.b.ok{background:var(--ok)}button.b.bad{background:var(--bad)}button.b.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+.muted{color:var(--mut)}.tag{display:inline-block;padding:2px 8px;border-radius:99px;background:#e3f3f5;font-size:12px}
+.imgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:8px}
+.imgs figure{margin:0}.imgs img{width:100%;border-radius:8px;border:1px solid var(--line)}.imgs figcaption{font-size:12px;color:var(--mut)}
+table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+#msg{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;display:none}
+.login{max-width:360px;margin:12vh auto}.login input{width:100%;margin-bottom:8px}
+</style>
+</head>
+<body>
+<div id="app"></div><div id="msg" role="status"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+/* Isi dua nilai ini (anon key aman dipublikasikan; keamanan ada di RLS + MFA). Host di domain terpisah, mis. admin.raun.id. */
+const SUPABASE_URL='https://aacgmotquwzolpthutnu.supabase.co/rest/v1/', SUPABASE_ANON='sb_publishable_tuYXXBdzlIJmvUicMG8wIQ_jrJhVbgw';
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON,{auth:{persistSession:true}});
+const $=(h)=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstChild};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));   // semua data pengguna wajib lewat esc()
+const app=document.getElementById('app');
+function toast(t){const m=document.getElementById('msg');m.textContent=t;m.style.display='block';setTimeout(()=>m.style.display='none',3500)}
+const rupiah=n=>'Rp'+Number(n).toLocaleString('id-ID');
+const fmt=d=>d?new Date(d).toLocaleString('id-ID'):'-';
+async function fn(name,body){const {data:{session}}=await sb.auth.getSession();
+  const r=await fetch(`${SUPABASE_URL}/functions/v1/${name}`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token,apikey:SUPABASE_ANON},body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j}
+
+/* ---------- login + MFA (admin wajib aal2; database menolak aksi tanpa itu) ---------- */
+async function boot(){
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session)return loginView();
+  const {data:aal}=await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+  if(aal.currentLevel!=='aal2')return mfaView(aal.nextLevel==='aal2');
+  const {data:ok}=await sb.rpc('is_admin',{allowed:null});
+  if(!ok)return deny();
+  shell();
+}
+function loginView(){
+  app.replaceChildren($(`<div class="login card"><h2>Raun Admin</h2><input id="em" type="email" placeholder="Email" autocomplete="username"><input id="pw" type="password" placeholder="Kata sandi" autocomplete="current-password"><button class="b" id="go" style="width:100%">Masuk</button></div>`));
+  document.getElementById('go').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:em.value,password:pw.value});if(error)return toast('Email atau kata sandi salah');boot()};
+}
+async function mfaView(enrolled){
+  let factorId,html;
+  if(enrolled){const {data}=await sb.auth.mfa.listFactors();factorId=data.totp[0].id;html='<p>Masukkan kode 6 digit dari aplikasi autentikator.</p>';}
+  else{const {data,error}=await sb.auth.mfa.enroll({factorType:'totp',friendlyName:'admin-'+Date.now()});if(error)return toast(error.message);factorId=data.id;
+    html=`<p>Pindai QR ini dengan aplikasi autentikator, lalu masukkan kodenya.</p><img alt="QR MFA" width="180" src="${esc(data.totp.qr_code)}">`;}
+  app.replaceChildren($(`<div class="login card"><h2>Verifikasi 2 langkah</h2>${html}<input id="cd" inputmode="numeric" maxlength="6" placeholder="Kode 6 digit"><button class="b" id="go" style="width:100%">Verifikasi</button></div>`));
+  document.getElementById('go').onclick=async()=>{const {data:ch,error:e1}=await sb.auth.mfa.challenge({factorId});if(e1)return toast(e1.message);
+    const {error}=await sb.auth.mfa.verify({factorId,challengeId:ch.id,code:cd.value.trim()});if(error)return toast('Kode salah');boot()};
+}
+function deny(){app.replaceChildren($(`<div class="login card"><h3>Akun ini bukan admin.</h3><button class="b" id="lo">Keluar</button></div>`));lo.onclick=async()=>{await sb.auth.signOut();boot()}}
+
+/* ---------- kerangka ---------- */
+const TABS={verif:['Verifikasi driver',tabVerif],cs:['Laporan CS',tabCs],sos:['Darurat (SOS)',tabSos],promo:['Promo (push)',tabPromo],fin:['Keuangan',tabFin]};
+function shell(){
+  app.replaceChildren($(`<div><header><b>Raun Admin</b><span class="sp"></span><button class="b ghost" id="lo">Keluar</button></header><nav id="nav"></nav><main id="main"></main></div>`));
+  lo.onclick=async()=>{await sb.auth.signOut();boot()};
+  for(const k in TABS){const b=$(`<button>${TABS[k][0]}</button>`);b.onclick=()=>show(k);nav.appendChild(b)}
+  show('verif');
+}
+function show(k){[...nav.children].forEach((b,i)=>b.classList.toggle('on',Object.keys(TABS)[i]===k));main.replaceChildren($('<p class="muted">Memuat…</p>'));TABS[k][1]().catch(e=>{main.replaceChildren($(`<p>Gagal memuat: ${esc(e.message)}</p>`))})}
+const must=r=>{if(r.error)throw new Error(r.error.message);return r.data};
+
+/* ---------- 1. verifikasi driver ---------- */
+async function tabVerif(){
+  const ds=must(await sb.from('driver_profiles').select('user_id,car_model,plate,created_at').eq('status','pending').order('created_at'));
+  main.replaceChildren($(`<h3>Menunggu verifikasi (${ds.length})</h3>`));
+  if(!ds.length)main.appendChild($('<p class="muted">Tidak ada antrean.</p>'));
+  for(const d of ds){
+    const pr=must(await sb.from('profiles').select('full_name,phone').eq('id',d.user_id).single());
+    const card=$(`<div class="card"><div class="row"><b>${esc(pr.full_name)}</b><span class="tag">${esc(d.car_model)}</span><span class="tag">${esc(d.plate)}</span><span class="muted">${esc(pr.phone)} · daftar ${fmt(d.created_at)}</span><span class="sp" style="flex:1"></span><button class="b ghost" data-o>Buka dokumen</button></div><div class="imgs" data-i></div></div>`);
+    card.querySelector('[data-o]').onclick=()=>openDocs(card,d);
+    main.appendChild(card);
+  }
+}
+async function openDocs(card,d){
+  const box=card.querySelector('[data-i]');box.replaceChildren();
+  const docs=must(await sb.from('identity_documents').select('id,kind').eq('user_id',d.user_id));
+  for(const x of docs){try{const j=await fn('admin-doc-url',{document_id:x.id});   // tautan 60 detik, tercatat di audit
+    box.appendChild($(`<figure><img alt="${esc(x.kind)}" src="${esc(j.url)}"><figcaption>${esc(x.kind.toUpperCase())}</figcaption></figure>`))}catch(e){toast(e.message)}}
+  const ph=must(await sb.from('driver_photos').select('kind,path').eq('driver_id',d.user_id));
+  for(const p of ph){const {data}=await sb.storage.from('photos').createSignedUrl(p.path,120);if(data)box.appendChild($(`<figure><img alt="${esc(p.kind)}" src="${esc(data.signedUrl)}"><figcaption>${esc(p.kind)}</figcaption></figure>`))}
+  card.appendChild($(`<div class="row" style="margin-top:10px"><input id="nik-${d.user_id}" inputmode="numeric" maxlength="16" placeholder="Ketik ulang NIK dari foto KTP (16 digit)"><button class="b ok" data-a>Setujui</button><input id="rs-${d.user_id}" placeholder="Alasan jika ditolak (min. 5 huruf)" style="flex:1"><button class="b bad" data-r>Tolak</button></div>`));
+  card.querySelector('[data-a]').onclick=()=>review(d.user_id,true,document.getElementById('nik-'+d.user_id).value,'');
+  card.querySelector('[data-r]').onclick=()=>review(d.user_id,false,'',document.getElementById('rs-'+d.user_id).value);
+}
+async function review(id,approve,nik,reason){
+  try{await fn('admin-review-driver',{driver_id:id,approve,nik,reason});toast(approve?'Driver disetujui':'Driver ditolak');show('verif')}
+  catch(e){toast({nik_mismatch:'NIK yang kamu ketik BERBEDA dengan yang diisi pengguna. Periksa foto KTP, atau tolak pendaftarannya.',nik_required:'Pengguna belum mengisi NIK.',nik_invalid:'NIK tidak valid (16 digit).',forbidden:'Butuh peran verifier + MFA.'}[e.message]||e.message)}
+}
+
+/* ---------- 2. laporan CS ---------- */
+async function tabCs(){
+  const rs=must(await sb.from('reports').select('id,ticket,role,category,body,status,created_at,reporter_id').order('created_at',{ascending:false}).limit(50));
+  main.replaceChildren($(`<h3>Laporan terbaru</h3>`));
+  for(const r of rs){
+    const evs=must(await sb.from('report_events').select('body,internal,created_at').eq('report_id',r.id).order('id'));
+    const c=$(`<div class="card"><div class="row"><b>${esc(r.ticket)}</b><span class="tag">${esc(r.role)}</span><span class="tag">${esc(r.category)}</span><span class="muted">${fmt(r.created_at)}</span><span style="flex:1"></span>
+      <select data-s>${['open','in_review','mediation','resolved','closed'].map(s=>`<option ${s===r.status?'selected':''}>${s}</option>`).join('')}</select></div>
+      <p>${esc(r.body)}</p>${evs.map(e=>`<p class="muted">${e.internal?'[internal] ':''}${esc(e.body)}</p>`).join('')}
+      <div class="row"><input data-n placeholder="Catatan / balasan" style="flex:1"><label><input type="checkbox" data-i checked> internal</label><button class="b" data-b>Kirim</button>
+      <button class="b ghost" data-c title="Pulihkan driver yang diblokir karena rating rendah">Pulihkan driver…</button></div></div>`);
+    c.querySelector('[data-s]').onchange=async e=>{const {error}=await sb.from('reports').update({status:e.target.value}).eq('id',r.id);toast(error?error.message:'Status diperbarui')};
+    c.querySelector('[data-b]').onclick=async()=>{const t=c.querySelector('[data-n]').value.trim();if(!t)return;const {data:{user}}=await sb.auth.getUser();
+      const {error}=await sb.from('report_events').insert({report_id:r.id,author_id:user.id,internal:c.querySelector('[data-i]').checked,body:t});toast(error?error.message:'Terkirim');if(!error)tabCs()};
+    c.querySelector('[data-c]').onclick=async()=>{const note=prompt('Catatan pemulihan (wajib):');if(!note)return;
+      const {error}=await sb.rpc('support_clear_driver',{p_driver:r.reporter_id,p_note:note});toast(error?error.message:'Driver dipulihkan')};
+    main.appendChild(c);
+  }
+}
+
+/* ---------- 3. SOS ---------- */
+async function tabSos(){
+  const s=must(await sb.from('sos_events').select('id,user_id,booking_id,lat,lng,created_at,handled_at').order('created_at',{ascending:false}).limit(50));
+  main.replaceChildren($(`<h3>Tombol darurat</h3><p class="muted">Hubungi pengguna segera. Kalau ada ancaman nyawa, arahkan ke 112 / 110.</p>`));
+  for(const e of s){
+    const c=$(`<div class="card row"><b style="color:${e.handled_at?'inherit':'var(--bad)'}">${e.handled_at?'Selesai':'BARU'}</b><span>${fmt(e.created_at)}</span>
+      ${e.lat!=null?`<a href="https://www.google.com/maps?q=${encodeURIComponent(e.lat)},${encodeURIComponent(e.lng)}" target="_blank" rel="noopener">Lokasi</a>`:'<span class="muted">tanpa lokasi</span>'}
+      <span class="muted">pengguna ${esc(e.user_id.slice(0,8))}</span><span style="flex:1"></span>${e.handled_at?'':'<button class="b ok">Tandai ditangani</button>'}</div>`);
+    const b=c.querySelector('button');if(b)b.onclick=async()=>{const {error}=await sb.from('sos_events').update({handled_at:new Date().toISOString()}).eq('id',e.id);toast(error?error.message:'Ditandai');if(!error)tabSos()};
+    main.appendChild(c);
+  }
+}
+
+/* ---------- 4. keuangan (peran finance) ---------- */
+async function tabFin(){
+  const inv=must(await sb.from('invoices').select('id,kind,amount,status,gateway,created_at,paid_at').order('created_at',{ascending:false}).limit(50));
+  const wh=must(await sb.from('webhook_events').select('provider,event_id,signature_ok,result,received_at').order('received_at',{ascending:false}).limit(30));
+  main.replaceChildren($(`<h3>Tagihan terbaru</h3>`),
+    $(`<div class="card"><table><tr><th>Waktu</th><th>Paket</th><th>Nominal</th><th>Status</th><th>Dibayar</th></tr>${inv.map(i=>`<tr><td>${fmt(i.created_at)}</td><td>${esc(i.kind)}</td><td>${rupiah(i.amount)}</td><td>${esc(i.status)}</td><td>${fmt(i.paid_at)}</td></tr>`).join('')}</table></div>`),
+    $(`<h3>Notifikasi gateway</h3>`),
+    $(`<div class="card"><table><tr><th>Waktu</th><th>Event</th><th>Tanda tangan</th><th>Hasil</th></tr>${wh.map(w=>`<tr><td>${fmt(w.received_at)}</td><td>${esc(w.event_id.slice(0,22))}</td><td style="color:${w.signature_ok?'var(--ok)':'var(--bad)'}">${w.signature_ok?'valid':'PALSU'}</td><td>${esc(w.result)}</td></tr>`).join('')}</table></div>`));
+}
+/* ---------- 5. promo push (hanya ke pengguna yang mencentang terima promo) ---------- */
+async function tabPromo(){
+  main.replaceChildren($(`<div class="card"><h3>Kirim notifikasi promo</h3><p class="muted">Hanya terkirim ke pengguna yang mengizinkan promo. Tulis singkat dan jelas.</p>
+    <div class="row"><select id="pa"><option value="all">Semua</option><option value="driver">Driver</option><option value="passenger">Penumpang</option></select></div><br>
+    <input id="pt" maxlength="60" placeholder="Judul (maks 60)" style="width:100%"><br><br><textarea id="pb" maxlength="180" placeholder="Isi (maks 180)" style="width:100%" rows="3"></textarea><br><br>
+    <button class="b" id="ps">Kirim</button></div>`));
+  ps.onclick=async()=>{ if(!pt.value.trim()||!pb.value.trim())return toast('Judul dan isi wajib diisi');
+    if(!confirm('Kirim ke '+pa.options[pa.selectedIndex].text+'?'))return;
+    try{const r=await fn('send-promo',{title:pt.value,body:pb.value,audience:pa.value});toast('Terkirim ke '+r.delivered+' dari '+r.recipients+' penerima')}catch(e){toast(e.message)}};
+}
+boot();
+</script>
+</body>
+</html>
