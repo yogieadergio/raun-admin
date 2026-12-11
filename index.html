@@ -38,6 +38,8 @@ const $=(h)=>{const t=document.createElement('template');t.innerHTML=h.trim();re
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));   // semua data pengguna wajib lewat esc()
 const app=document.getElementById('app');
 function toast(t){const m=document.getElementById('msg');m.textContent=t;m.style.display='block';setTimeout(()=>m.style.display='none',3500)}
+const LABEL={ktp:'Foto KTP',sim:'Foto SIM',stnk:'Foto STNK',selfie_sim:'Selfie memegang SIM',front:'Mobil tampak depan',int_mid:'Interior jok tengah',with_car:'Selfie di depan mobil'};
+const lab=k=>LABEL[k]||k;
 const rupiah=n=>'Rp'+Number(n).toLocaleString('id-ID');
 const fmt=d=>d?new Date(d).toLocaleString('id-ID'):'-';
 async function fn(name,body){const {data:{session}}=await sb.auth.getSession();
@@ -101,9 +103,9 @@ async function openDocsInner(card,d){
   const box=card.querySelector('[data-i]');box.replaceChildren();
   const docs=must(await sb.from('identity_documents').select('id,kind').eq('user_id',d.user_id));
   for(const x of docs){try{const j=await fn('admin-doc-url',{document_id:x.id});   // tautan 60 detik, tercatat di audit
-    box.appendChild($(`<figure><img alt="${esc(x.kind)}" src="${esc(j.url)}"><figcaption>${esc(x.kind.toUpperCase())}</figcaption></figure>`))}catch(e){toast(e.message)}}
+    box.appendChild($(`<figure><img alt="${esc(lab(x.kind))}" src="${esc(j.url)}"><figcaption>${esc(lab(x.kind))}</figcaption></figure>`))}catch(e){toast(e.message)}}
   const ph=must(await sb.from('driver_photos').select('kind,path').eq('driver_id',d.user_id));
-  for(const p of ph){const {data}=await sb.storage.from('photos').createSignedUrl(p.path,120);if(data)box.appendChild($(`<figure><img alt="${esc(p.kind)}" src="${esc(data.signedUrl)}"><figcaption>${esc(p.kind)}</figcaption></figure>`))}
+  for(const p of ph){const {data}=await sb.storage.from('photos').createSignedUrl(p.path,120);if(data)box.appendChild($(`<figure><img alt="${esc(lab(p.kind))}" src="${esc(data.signedUrl)}"><figcaption>${esc(lab(p.kind))}</figcaption></figure>`))}
   card.appendChild($(`<div class="row" data-form style="margin-top:10px"><input id="nik-${d.user_id}" inputmode="numeric" maxlength="16" placeholder="Ketik ulang NIK dari foto KTP (16 digit)"><button class="b ok" data-a>Setujui</button><input id="rs-${d.user_id}" placeholder="Alasan jika ditolak (min. 5 huruf)" style="flex:1"><button class="b bad" data-r>Tolak</button></div>`));
   card.querySelector('[data-a]').onclick=()=>review(d.user_id,true,document.getElementById('nik-'+d.user_id).value,'');
   card.querySelector('[data-r]').onclick=()=>review(d.user_id,false,'',document.getElementById('rs-'+d.user_id).value);
