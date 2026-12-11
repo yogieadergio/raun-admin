@@ -29,9 +29,10 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1p
 <body>
 <div id="app"></div><div id="msg" role="status"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
 <script>
 /* Isi dua nilai ini (anon key aman dipublikasikan; keamanan ada di RLS + MFA). Host di domain terpisah, mis. admin.raun.id. */
-const SUPABASE_URL='https://aacgmotquwzolpthutnu.supabase.co', SUPABASE_ANON='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFhY2dtb3RxdXd6b2xwdGh1dG51Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY0NjQzMzEsImV4cCI6MjExMjA0MDMzMX0.pU19STQzxGzyPLalM9X29a3f5_hIC9qWUGsy_fGp9Pc';
+const {SUPABASE_URL,SUPABASE_ANON}=window.RAUN_CFG||{SUPABASE_URL:'https://GANTI.supabase.co',SUPABASE_ANON:'GANTI_ANON_KEY'};   // diisi lewat config.js
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON,{auth:{persistSession:true}});
 const $=(h)=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstChild};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));   // semua data pengguna wajib lewat esc()
@@ -41,7 +42,7 @@ const rupiah=n=>'Rp'+Number(n).toLocaleString('id-ID');
 const fmt=d=>d?new Date(d).toLocaleString('id-ID'):'-';
 async function fn(name,body){const {data:{session}}=await sb.auth.getSession();
   const r=await fetch(`${SUPABASE_URL}/functions/v1/${name}`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token,apikey:SUPABASE_ANON},body:JSON.stringify(body)});
-  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j}
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(name+' ['+r.status+']: '+(j.error||j.message||j.msg||'gagal'));return j}
 
 /* ---------- login + MFA (admin wajib aal2; database menolak aksi tanpa itu) ---------- */
 async function boot(){
@@ -92,15 +93,21 @@ async function tabVerif(){
   }
 }
 async function openDocs(card,d){
+  try{await openDocsInner(card,d)}catch(e){toast(e.message)}finally{delete card.dataset.busy;card.querySelector('[data-o]').disabled=false}
+}
+async function openDocsInner(card,d){
+  if(card.dataset.busy)return;card.dataset.busy='1';card.querySelector('[data-o]').disabled=true;
+  card.querySelectorAll('[data-form]').forEach(x=>x.remove());
   const box=card.querySelector('[data-i]');box.replaceChildren();
   const docs=must(await sb.from('identity_documents').select('id,kind').eq('user_id',d.user_id));
   for(const x of docs){try{const j=await fn('admin-doc-url',{document_id:x.id});   // tautan 60 detik, tercatat di audit
     box.appendChild($(`<figure><img alt="${esc(x.kind)}" src="${esc(j.url)}"><figcaption>${esc(x.kind.toUpperCase())}</figcaption></figure>`))}catch(e){toast(e.message)}}
   const ph=must(await sb.from('driver_photos').select('kind,path').eq('driver_id',d.user_id));
   for(const p of ph){const {data}=await sb.storage.from('photos').createSignedUrl(p.path,120);if(data)box.appendChild($(`<figure><img alt="${esc(p.kind)}" src="${esc(data.signedUrl)}"><figcaption>${esc(p.kind)}</figcaption></figure>`))}
-  card.appendChild($(`<div class="row" style="margin-top:10px"><input id="nik-${d.user_id}" inputmode="numeric" maxlength="16" placeholder="Ketik ulang NIK dari foto KTP (16 digit)"><button class="b ok" data-a>Setujui</button><input id="rs-${d.user_id}" placeholder="Alasan jika ditolak (min. 5 huruf)" style="flex:1"><button class="b bad" data-r>Tolak</button></div>`));
+  card.appendChild($(`<div class="row" data-form style="margin-top:10px"><input id="nik-${d.user_id}" inputmode="numeric" maxlength="16" placeholder="Ketik ulang NIK dari foto KTP (16 digit)"><button class="b ok" data-a>Setujui</button><input id="rs-${d.user_id}" placeholder="Alasan jika ditolak (min. 5 huruf)" style="flex:1"><button class="b bad" data-r>Tolak</button></div>`));
   card.querySelector('[data-a]').onclick=()=>review(d.user_id,true,document.getElementById('nik-'+d.user_id).value,'');
   card.querySelector('[data-r]').onclick=()=>review(d.user_id,false,'',document.getElementById('rs-'+d.user_id).value);
+  delete card.dataset.busy;card.querySelector('[data-o]').disabled=false;card.querySelector('[data-o]').textContent='Muat ulang dokumen';
 }
 async function review(id,approve,nik,reason){
   try{await fn('admin-review-driver',{driver_id:id,approve,nik,reason});toast(approve?'Driver disetujui':'Driver ditolak');show('verif')}
